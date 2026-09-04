@@ -2,6 +2,8 @@ import * as core from "@actions/core";
 import * as github from "@actions/github";
 import { parseDiff } from "./diff-parser";
 import { getReview } from "./ai";
+import { matchesAny, parseCommaSeparated } from "./glob";
+import { DEFAULTS } from "./config";
 import {
   getPRDetails,
   getPRDiff,
@@ -13,23 +15,28 @@ async function run() {
   try {
     const token = core.getInput("github_token", { required: true });
 
-    const aiProvider = core.getInput("ai_provider") || "openai";
+    const aiProvider = core.getInput("ai_provider") || DEFAULTS.aiProvider;
     const openaiApiKey = core.getInput("openai_api_key");
     const anthropicApiKey = core.getInput("anthropic_api_key");
     const openrouterApiKey = core.getInput("openrouter_api_key");
     const baseUrl = core.getInput("base_url");
-    const ollamaHost = core.getInput("ollama_host") || "http://localhost:11434";
+    const ollamaHost = core.getInput("ollama_host") || DEFAULTS.ollamaHost;
 
     let model = core.getInput("model");
     if (!model) {
-      if (aiProvider === "openai" || aiProvider === "openrouter")
-        model = "gpt-4o";
-      if (aiProvider === "anthropic") model = "claude-sonnet-4-20250514";
-      if (aiProvider === "ollama") model = "llama3";
+      const providerDefaults = DEFAULTS.models as Record<string, string>;
+      model = providerDefaults[aiProvider] ?? "";
     }
 
-    const reviewLevel = core.getInput("review_level") || "full";
-    const maxFiles = parseInt(core.getInput("max_files") || "10", 10);
+    const reviewLevel = core.getInput("review_level") || DEFAULTS.reviewLevel;
+    const maxFiles = parseInt(
+      core.getInput("max_files") || String(DEFAULTS.maxFiles),
+      10,
+    );
+    const batchSize = Math.max(
+      1,
+      parseInt(core.getInput("batch_size") || String(DEFAULTS.batchSize), 10),
+    );
 
     const context = github.context;
     if (!context.payload.pull_request) {
@@ -50,33 +57,59 @@ async function run() {
       getPRDetails(token),
       getPRDiff(token, prNumber),
     ]);
-    const files = parseDiff(diff).slice(0, maxFiles);
+
+    // Skip empty and binary files, and deduplicate by filename before
+    // applying max_files so large rename-heavy PRs don't waste budget.
+    const includePatterns = parseCommaSeparated(core.getInput("file_include"));
+    const excludePatterns = parseCommaSeparated(core.getInput("file_exclude"));
+    const seen = new Set<string>();
+    const files = parseDiff(diff)
+      .filter((f) => {
+        if (f.binary || !f.diff.trim()) return false;
+        if (seen.has(f.filename)) return false;
+        seen.add(f.filename);
+        if (excludePatterns.length > 0 && matchesAny(f.filename, excludePatterns)) {
+          return false;
+        }
+        if (includePatterns.length > 0 && !matchesAny(f.filename, includePatterns)) {
+          return false;
+        }
+        return true;
+      })
+      .slice(0, maxFiles);
 
     const comments: { path: string; body: string; line: number }[] = [];
     let summaryBody = "## 🤖 AI Code Review Summary\n\n";
 
     // ⚡ Bolt: Process files in batches to parallelize external AI API requests without hitting rate limits
-    const BATCH_SIZE = 3;
-    for (let i = 0; i < files.length; i += BATCH_SIZE) {
-      const batch = files.slice(i, i + BATCH_SIZE);
+    for (let i = 0; i < files.length; i += batchSize) {
+      const batch = files.slice(i, i + batchSize);
 
       const batchResults = await Promise.all(
         batch.map(async (file) => {
           if (!file.diff.trim()) return null;
 
-          const review = await getReview({
-            aiProvider,
-            openaiApiKey,
-            anthropicApiKey,
-            openrouterApiKey,
-            baseUrl,
-            ollamaHost,
-            model,
-            diff: file.diff,
-            reviewLevel,
-          });
+          try {
+            const review = await getReview({
+              aiProvider,
+              openaiApiKey,
+              anthropicApiKey,
+              openrouterApiKey,
+              baseUrl,
+              ollamaHost,
+              model,
+              diff: file.diff,
+              reviewLevel,
+            });
 
-          return { file, review };
+            return { file, review };
+          } catch (error) {
+            // Isolate per-file failures so one bad file doesn't abort the review.
+            core.warning(
+              `Failed to review ${file.filename}: ${(error as Error).message}`,
+            );
+            return { file, review: null };
+          }
         }),
       );
 
@@ -98,12 +131,30 @@ async function run() {
             });
           }
           summaryBody += "\n";
+        } else {
+          summaryBody += "_No issues found._\n\n";
         }
       }
     }
 
+    // GitHub caps comments at 65536 chars; truncate defensively.
+    const MAX_SUMMARY_LENGTH = 64000;
+    if (summaryBody.length > MAX_SUMMARY_LENGTH) {
+      summaryBody =
+        summaryBody.substring(0, MAX_SUMMARY_LENGTH) +
+        "\n\n> _Summary truncated: output exceeded the GitHub comment size limit._";
+    }
+
+    if (files.length === 0) {
+      summaryBody +=
+        "_No reviewable files: the diff was empty, binary-only, or matched by the exclude filters._";
+    }
+
     await postReviewComments(token, prNumber, prDetails.head.sha, comments);
     await postSummary(token, prNumber, summaryBody);
+
+    // Also surface the summary in the Actions job summary page.
+    await core.summary.addRaw(summaryBody).write();
   } catch (error: any) {
     core.setFailed(`Action failed: ${error.message}`);
   }

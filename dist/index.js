@@ -10265,9 +10265,9 @@ const format_url = Url.format;
  */
 function parseURL(urlStr) {
 	/*
-	Check whether the URL is absolute or not
-		Scheme: https://tools.ietf.org/html/rfc3986#section-3.1
-	Absolute URL: https://tools.ietf.org/html/rfc3986#section-4.3
+ 	Check whether the URL is absolute or not
+ 		Scheme: https://tools.ietf.org/html/rfc3986#section-3.1
+ 	Absolute URL: https://tools.ietf.org/html/rfc3986#section-4.3
  */
 	if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.exec(urlStr)) {
 		urlStr = new URL(urlStr).toString();
@@ -35639,108 +35639,39 @@ function wrappy (fn, cb) {
 /***/ }),
 
 /***/ 2382:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
 "use strict";
 
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.getReview = getReview;
-const openai_1 = __importDefault(__nccwpck_require__(2583));
-async function getReview(opts) {
-    const { aiProvider, openaiApiKey, anthropicApiKey, openrouterApiKey, baseUrl, ollamaHost, model, diff, reviewLevel } = opts;
-    const systemPrompt = `You are an expert code reviewer. Review the following code diff and identify:
-1. Bugs or logic errors
-2. Security vulnerabilities
-3. Performance issues
-4. Code style / best practices
-5. Suggestions for improvement
+exports.extractJson = exports.getReview = void 0;
+var providers_1 = __nccwpck_require__(7486);
+Object.defineProperty(exports, "getReview", ({ enumerable: true, get: function () { return providers_1.getReview; } }));
+Object.defineProperty(exports, "extractJson", ({ enumerable: true, get: function () { return providers_1.extractJson; } }));
 
-Be concise. For each issue, specify the line number, severity (critical/warning/suggestion), and a fix.
-Return structured JSON matching this schema:
-{
-  "summary": "Overall review summary",
-  "issues": [
-    {
-      "line": 42,
-      "severity": "critical",
-      "message": "SQL injection vulnerability",
-      "suggestion": "Use parameterized queries"
-    }
-  ]
-}`;
-    const userPrompt = `Review level: ${reviewLevel}\n\nDiff:\n${diff}`;
-    try {
-        if (aiProvider === 'anthropic') {
-            const response = await fetch('https://api.anthropic.com/v1/messages', {
-                method: 'POST',
-                headers: {
-                    'x-api-key': anthropicApiKey || '',
-                    'anthropic-version': '2023-06-01',
-                    'content-type': 'application/json'
-                },
-                body: JSON.stringify({
-                    model,
-                    max_tokens: 4096,
-                    system: systemPrompt,
-                    messages: [{ role: 'user', content: userPrompt }]
-                })
-            });
-            if (!response.ok) {
-                throw new Error(`Anthropic Error: ${await response.text()}`);
-            }
-            const data = await response.json();
-            const content = data.content[0].text;
-            // Attempt to extract JSON from markdown if needed
-            const jsonStr = content.replace(/```json\n/g, '').replace(/```/g, '').trim();
-            return JSON.parse(jsonStr);
-        }
-        if (aiProvider === 'ollama') {
-            const response = await fetch(`${ollamaHost}/api/chat`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    model,
-                    stream: false,
-                    format: 'json',
-                    messages: [
-                        { role: 'system', content: systemPrompt },
-                        { role: 'user', content: userPrompt }
-                    ]
-                })
-            });
-            if (!response.ok) {
-                throw new Error(`Ollama Error: ${await response.text()}`);
-            }
-            const data = await response.json();
-            return JSON.parse(data.message.content);
-        }
-        // Default: OpenAI or OpenRouter
-        const isOpenRouter = aiProvider === 'openrouter';
-        const client = new openai_1.default({
-            apiKey: isOpenRouter ? openrouterApiKey : openaiApiKey,
-            baseURL: isOpenRouter ? 'https://openrouter.ai/api/v1' : baseUrl,
-        });
-        const response = await client.chat.completions.create({
-            model,
-            messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userPrompt }
-            ],
-            response_format: { type: 'json_object' }
-        });
-        const content = response.choices[0].message?.content;
-        if (!content)
-            return null;
-        return JSON.parse(content);
-    }
-    catch (error) {
-        console.error(`AI API Error (${aiProvider}):`, error);
-        return null;
-    }
-}
+
+/***/ }),
+
+/***/ 2973:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.DEFAULTS = void 0;
+exports.DEFAULTS = {
+    aiProvider: 'openai',
+    ollamaHost: 'http://localhost:11434',
+    maxFiles: 10,
+    batchSize: 3,
+    reviewLevel: 'full',
+    models: {
+        openai: 'gpt-4o',
+        openrouter: 'gpt-4o',
+        anthropic: 'claude-sonnet-4-20250514',
+        ollama: 'llama3',
+    },
+};
 
 
 /***/ }),
@@ -35755,15 +35686,38 @@ exports.parseDiff = parseDiff;
 function parseDiff(diffString) {
     const files = diffString.split(/^diff --git a\//m).filter(Boolean);
     return files.map(file => {
-        const lines = file.split('\n');
-        const filenameMatch = lines[0].match(/.*? b\/(.*)/);
+        // Avoid split('\n') on potentially large diff strings to reduce memory allocations.
+        let firstNewline = file.indexOf('\n');
+        if (firstNewline === -1)
+            firstNewline = file.length;
+        const firstLine = file.substring(0, firstNewline);
+        const filenameMatch = firstLine.match(/.*? b\/(.*)/);
         const filename = filenameMatch ? filenameMatch[1] : 'unknown';
         // Extract actual diff lines without header
-        const startIdx = lines.findIndex(line => line.startsWith('+++'));
-        const diffContent = startIdx !== -1 ? lines.slice(startIdx + 1).join('\n') : file;
+        let diffContent = file;
+        const plusLineIdx = file.indexOf('\n+++');
+        if (plusLineIdx !== -1) {
+            const diffStartIdx = file.indexOf('\n', plusLineIdx + 1);
+            if (diffStartIdx !== -1) {
+                diffContent = file.substring(diffStartIdx + 1);
+            }
+        }
+        else if (file.startsWith('+++')) {
+            const diffStartIdx = file.indexOf('\n');
+            if (diffStartIdx !== -1) {
+                diffContent = file.substring(diffStartIdx + 1);
+            }
+        }
+        // Detect binary patches so callers can skip sending them to an AI reviewer.
+        const isBinary = file.indexOf('GIT binary patch') !== -1 ||
+            /^Binary files .* differ$/m.test(file);
+        if (isBinary) {
+            diffContent = '';
+        }
         return {
             filename,
-            diff: diffContent
+            diff: diffContent,
+            binary: isBinary || undefined
         };
     });
 }
@@ -35869,6 +35823,42 @@ async function postSummary(token, issueNumber, summary) {
 
 /***/ }),
 
+/***/ 5601:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.globToRegExp = globToRegExp;
+exports.matchesAny = matchesAny;
+exports.parseCommaSeparated = parseCommaSeparated;
+// Minimal glob matcher supporting `*`, `**`, and `?`, used for file filters.
+function globToRegExp(pattern) {
+    const escaped = pattern
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*/g, '\u0000')
+        .replace(/\*/g, '[^/]*')
+        .replace(/\u0000/g, '.*')
+        .replace(/\?/g, '[^/]');
+    return new RegExp(`^${escaped}$`);
+}
+function matchesAny(filename, patterns) {
+    if (!patterns || patterns.length === 0)
+        return true;
+    return patterns.some((pattern) => globToRegExp(pattern.trim()).test(filename));
+}
+function parseCommaSeparated(input) {
+    if (!input)
+        return [];
+    return input
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
+
+
+/***/ }),
+
 /***/ 9407:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -35912,27 +35902,26 @@ const core = __importStar(__nccwpck_require__(7484));
 const github = __importStar(__nccwpck_require__(3228));
 const diff_parser_1 = __nccwpck_require__(6290);
 const ai_1 = __nccwpck_require__(2382);
+const glob_1 = __nccwpck_require__(5601);
+const config_1 = __nccwpck_require__(2973);
 const github_1 = __nccwpck_require__(9248);
 async function run() {
     try {
         const token = core.getInput("github_token", { required: true });
-        const aiProvider = core.getInput("ai_provider") || "openai";
+        const aiProvider = core.getInput("ai_provider") || config_1.DEFAULTS.aiProvider;
         const openaiApiKey = core.getInput("openai_api_key");
         const anthropicApiKey = core.getInput("anthropic_api_key");
         const openrouterApiKey = core.getInput("openrouter_api_key");
         const baseUrl = core.getInput("base_url");
-        const ollamaHost = core.getInput("ollama_host") || "http://localhost:11434";
+        const ollamaHost = core.getInput("ollama_host") || config_1.DEFAULTS.ollamaHost;
         let model = core.getInput("model");
         if (!model) {
-            if (aiProvider === "openai" || aiProvider === "openrouter")
-                model = "gpt-4o";
-            if (aiProvider === "anthropic")
-                model = "claude-sonnet-4-20250514";
-            if (aiProvider === "ollama")
-                model = "llama3";
+            const providerDefaults = config_1.DEFAULTS.models;
+            model = providerDefaults[aiProvider] ?? "";
         }
-        const reviewLevel = core.getInput("review_level") || "full";
-        const maxFiles = parseInt(core.getInput("max_files") || "10", 10);
+        const reviewLevel = core.getInput("review_level") || config_1.DEFAULTS.reviewLevel;
+        const maxFiles = parseInt(core.getInput("max_files") || String(config_1.DEFAULTS.maxFiles), 10);
+        const batchSize = Math.max(1, parseInt(core.getInput("batch_size") || String(config_1.DEFAULTS.batchSize), 10));
         const context = github.context;
         if (!context.payload.pull_request) {
             core.info("Not a PR event, skipping.");
@@ -35949,28 +35938,54 @@ async function run() {
             (0, github_1.getPRDetails)(token),
             (0, github_1.getPRDiff)(token, prNumber),
         ]);
-        const files = (0, diff_parser_1.parseDiff)(diff).slice(0, maxFiles);
+        // Skip empty and binary files, and deduplicate by filename before
+        // applying max_files so large rename-heavy PRs don't waste budget.
+        const includePatterns = (0, glob_1.parseCommaSeparated)(core.getInput("file_include"));
+        const excludePatterns = (0, glob_1.parseCommaSeparated)(core.getInput("file_exclude"));
+        const seen = new Set();
+        const files = (0, diff_parser_1.parseDiff)(diff)
+            .filter((f) => {
+            if (f.binary || !f.diff.trim())
+                return false;
+            if (seen.has(f.filename))
+                return false;
+            seen.add(f.filename);
+            if (excludePatterns.length > 0 && (0, glob_1.matchesAny)(f.filename, excludePatterns)) {
+                return false;
+            }
+            if (includePatterns.length > 0 && !(0, glob_1.matchesAny)(f.filename, includePatterns)) {
+                return false;
+            }
+            return true;
+        })
+            .slice(0, maxFiles);
         const comments = [];
         let summaryBody = "## 🤖 AI Code Review Summary\n\n";
         // ⚡ Bolt: Process files in batches to parallelize external AI API requests without hitting rate limits
-        const BATCH_SIZE = 3;
-        for (let i = 0; i < files.length; i += BATCH_SIZE) {
-            const batch = files.slice(i, i + BATCH_SIZE);
+        for (let i = 0; i < files.length; i += batchSize) {
+            const batch = files.slice(i, i + batchSize);
             const batchResults = await Promise.all(batch.map(async (file) => {
                 if (!file.diff.trim())
                     return null;
-                const review = await (0, ai_1.getReview)({
-                    aiProvider,
-                    openaiApiKey,
-                    anthropicApiKey,
-                    openrouterApiKey,
-                    baseUrl,
-                    ollamaHost,
-                    model,
-                    diff: file.diff,
-                    reviewLevel,
-                });
-                return { file, review };
+                try {
+                    const review = await (0, ai_1.getReview)({
+                        aiProvider,
+                        openaiApiKey,
+                        anthropicApiKey,
+                        openrouterApiKey,
+                        baseUrl,
+                        ollamaHost,
+                        model,
+                        diff: file.diff,
+                        reviewLevel,
+                    });
+                    return { file, review };
+                }
+                catch (error) {
+                    // Isolate per-file failures so one bad file doesn't abort the review.
+                    core.warning(`Failed to review ${file.filename}: ${error.message}`);
+                    return { file, review: null };
+                }
             }));
             for (const result of batchResults) {
                 if (!result || !result.review)
@@ -35990,16 +36005,358 @@ async function run() {
                     }
                     summaryBody += "\n";
                 }
+                else {
+                    summaryBody += "_No issues found._\n\n";
+                }
             }
+        }
+        // GitHub caps comments at 65536 chars; truncate defensively.
+        const MAX_SUMMARY_LENGTH = 64000;
+        if (summaryBody.length > MAX_SUMMARY_LENGTH) {
+            summaryBody =
+                summaryBody.substring(0, MAX_SUMMARY_LENGTH) +
+                    "\n\n> _Summary truncated: output exceeded the GitHub comment size limit._";
+        }
+        if (files.length === 0) {
+            summaryBody +=
+                "_No reviewable files: the diff was empty, binary-only, or matched by the exclude filters._";
         }
         await (0, github_1.postReviewComments)(token, prNumber, prDetails.head.sha, comments);
         await (0, github_1.postSummary)(token, prNumber, summaryBody);
+        // Also surface the summary in the Actions job summary page.
+        await core.summary.addRaw(summaryBody).write();
     }
     catch (error) {
         core.setFailed(`Action failed: ${error.message}`);
     }
 }
 run();
+
+
+/***/ }),
+
+/***/ 9222:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.callAnthropic = callAnthropic;
+const types_1 = __nccwpck_require__(2695);
+const extract_json_1 = __nccwpck_require__(1562);
+const retry_1 = __nccwpck_require__(7252);
+const REVIEW_TOOL = {
+    name: 'emit_review',
+    description: 'Emit the code review as structured JSON',
+    input_schema: {
+        type: 'object',
+        properties: {
+            summary: { type: 'string' },
+            issues: {
+                type: 'array',
+                items: {
+                    type: 'object',
+                    properties: {
+                        line: { type: 'number' },
+                        severity: { type: 'string', enum: ['critical', 'warning', 'suggestion'] },
+                        message: { type: 'string' },
+                        suggestion: { type: 'string' },
+                    },
+                    required: ['line', 'severity', 'message', 'suggestion'],
+                },
+            },
+        },
+        required: ['summary', 'issues'],
+    },
+};
+async function callAnthropic(opts) {
+    const response = await (0, retry_1.withTimeout)((signal) => fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+            'x-api-key': opts.anthropicApiKey || '',
+            'anthropic-version': '2023-06-01',
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+            model: opts.model,
+            max_tokens: 4096,
+            system: (0, types_1.buildSystemPrompt)(opts.reviewLevel),
+            messages: [{ role: 'user', content: (0, types_1.buildUserPrompt)(opts) }],
+            tools: [REVIEW_TOOL],
+            tool_choice: { type: 'tool', name: 'emit_review' },
+        }),
+        signal,
+    }));
+    if (!response.ok) {
+        throw new Error(`Anthropic Error: ${await response.text()}`);
+    }
+    const data = await response.json();
+    const toolUse = data.content?.find((block) => block.type === 'tool_use');
+    if (toolUse?.input) {
+        return toolUse.input;
+    }
+    // Fallback: older model responses that ignore tools.
+    const textBlock = data.content?.find((block) => block.type === 'text');
+    const content = textBlock?.text ?? '';
+    return JSON.parse((0, extract_json_1.extractJson)(content));
+}
+
+
+/***/ }),
+
+/***/ 1562:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.extractJson = extractJson;
+// Extracts a JSON payload from a model response, tolerating markdown code fences.
+function extractJson(content) {
+    const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced) {
+        return fenced[1].trim();
+    }
+    return content.trim();
+}
+
+
+/***/ }),
+
+/***/ 7486:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.extractJson = void 0;
+exports.validateOptions = validateOptions;
+exports.getReview = getReview;
+const openai_1 = __nccwpck_require__(8238);
+const anthropic_1 = __nccwpck_require__(9222);
+const ollama_1 = __nccwpck_require__(342);
+const retry_1 = __nccwpck_require__(7252);
+var extract_json_1 = __nccwpck_require__(1562);
+Object.defineProperty(exports, "extractJson", ({ enumerable: true, get: function () { return extract_json_1.extractJson; } }));
+function validateOptions(opts) {
+    switch (opts.aiProvider) {
+        case 'anthropic':
+            if (!opts.anthropicApiKey) {
+                throw new Error("Missing anthropic_api_key input: required when ai_provider is 'anthropic'");
+            }
+            break;
+        case 'ollama':
+            if (!opts.ollamaHost) {
+                throw new Error("Missing ollama_host input: required when ai_provider is 'ollama'");
+            }
+            break;
+        case 'openrouter':
+            if (!opts.openrouterApiKey) {
+                throw new Error("Missing openrouter_api_key input: required when ai_provider is 'openrouter'");
+            }
+            break;
+        default:
+            if (!opts.openaiApiKey) {
+                throw new Error("Missing openai_api_key input: required when ai_provider is 'openai'");
+            }
+    }
+}
+async function getReview(opts) {
+    try {
+        validateOptions(opts);
+        return await (0, retry_1.withRetry)(() => {
+            if (opts.aiProvider === 'anthropic') {
+                return (0, anthropic_1.callAnthropic)(opts);
+            }
+            if (opts.aiProvider === 'ollama') {
+                return (0, ollama_1.callOllama)(opts);
+            }
+            return (0, openai_1.callOpenAI)(opts);
+        });
+    }
+    catch (error) {
+        console.error(`AI API Error (${opts.aiProvider}):`, error);
+        return null;
+    }
+}
+
+
+/***/ }),
+
+/***/ 342:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.callOllama = callOllama;
+const types_1 = __nccwpck_require__(2695);
+const extract_json_1 = __nccwpck_require__(1562);
+const retry_1 = __nccwpck_require__(7252);
+async function callOllama(opts) {
+    const response = await (0, retry_1.withTimeout)((signal) => fetch(`${opts.ollamaHost}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            model: opts.model,
+            stream: false,
+            format: 'json',
+            keep_alive: '30m',
+            messages: [
+                { role: 'system', content: (0, types_1.buildSystemPrompt)(opts.reviewLevel) },
+                { role: 'user', content: (0, types_1.buildUserPrompt)(opts) },
+            ],
+        }),
+        signal,
+    }));
+    if (!response.ok) {
+        throw new Error(`Ollama Error: ${await response.text()}`);
+    }
+    const data = await response.json();
+    return JSON.parse((0, extract_json_1.extractJson)(data.message.content));
+}
+
+
+/***/ }),
+
+/***/ 8238:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.callOpenAI = callOpenAI;
+const openai_1 = __importDefault(__nccwpck_require__(2583));
+const types_1 = __nccwpck_require__(2695);
+const retry_1 = __nccwpck_require__(7252);
+async function callOpenAI(opts) {
+    const isOpenRouter = opts.aiProvider === 'openrouter';
+    const client = new openai_1.default({
+        apiKey: isOpenRouter ? opts.openrouterApiKey : opts.openaiApiKey,
+        baseURL: isOpenRouter ? 'https://openrouter.ai/api/v1' : opts.baseUrl,
+        timeout: retry_1.DEFAULT_TIMEOUT_MS,
+    });
+    const response = await client.chat.completions.create({
+        model: opts.model,
+        messages: [
+            { role: 'system', content: (0, types_1.buildSystemPrompt)(opts.reviewLevel) },
+            { role: 'user', content: (0, types_1.buildUserPrompt)(opts) },
+        ],
+        response_format: { type: 'json_object' },
+    });
+    const content = response.choices[0].message?.content;
+    if (!content) {
+        throw new Error('OpenAI returned an empty response');
+    }
+    return JSON.parse(content);
+}
+
+
+/***/ }),
+
+/***/ 7252:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.DEFAULT_TIMEOUT_MS = void 0;
+exports.withTimeout = withTimeout;
+exports.withRetry = withRetry;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+exports.DEFAULT_TIMEOUT_MS = 60_000;
+async function withTimeout(fn, ms = exports.DEFAULT_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+        return await fn(controller.signal);
+    }
+    finally {
+        clearTimeout(timer);
+    }
+}
+async function withRetry(fn, opts = {}) {
+    const retries = opts.retries ?? 3;
+    const baseDelayMs = opts.baseDelayMs ?? 1000;
+    let lastError;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+            return await fn();
+        }
+        catch (error) {
+            lastError = error;
+            if (attempt >= retries)
+                break;
+            const delay = baseDelayMs * 2 ** attempt;
+            console.warn(`Retrying after error (attempt ${attempt + 1}/${retries}): ${error?.message}`);
+            await sleep(delay);
+        }
+    }
+    throw lastError;
+}
+
+
+/***/ }),
+
+/***/ 2695:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.SYSTEM_PROMPT = void 0;
+exports.buildSystemPrompt = buildSystemPrompt;
+exports.buildUserPrompt = buildUserPrompt;
+exports.SYSTEM_PROMPT = `You are an expert code reviewer. Review the following code diff and identify:
+1. Bugs or logic errors
+2. Security vulnerabilities
+3. Performance issues
+4. Code style / best practices
+5. Suggestions for improvement
+
+Be concise. For each issue, specify the line number, severity (critical/warning/suggestion), and a fix.
+Return structured JSON matching this schema:
+{
+  "summary": "Overall review summary",
+  "issues": [
+    {
+      "line": 42,
+      "severity": "critical",
+      "message": "SQL injection vulnerability",
+      "suggestion": "Use parameterized queries"
+    }
+  ]
+}`;
+// "light" reviews are faster and noisier-less: only critical and warning
+// findings, no style suggestions, and a shorter summary.
+function buildSystemPrompt(reviewLevel) {
+    if (reviewLevel === 'light') {
+        return `You are an expert code reviewer. Review the following code diff and report ONLY:
+1. Bugs or logic errors
+2. Security vulnerabilities
+
+Ignore style and minor suggestions. Be very concise.
+Return structured JSON matching this schema:
+{
+  "summary": "Overall review summary (1-2 sentences)",
+  "issues": [
+    {
+      "line": 42,
+      "severity": "critical",
+      "message": "SQL injection vulnerability",
+      "suggestion": "Use parameterized queries"
+    }
+  ]
+}`;
+    }
+    return exports.SYSTEM_PROMPT;
+}
+function buildUserPrompt(opts) {
+    return `Review level: ${opts.reviewLevel}\n\nDiff:\n${opts.diff}`;
+}
 
 
 /***/ }),
@@ -41136,7 +41493,7 @@ function inner_stringify(object, prefix, generateArrayPrefix, commaRoundTrip, al
     }
     for (let j = 0; j < obj_keys.length; ++j) {
         const key = obj_keys[j];
-        const value =
+        const value = 
         // @ts-ignore
         typeof key === 'object' && typeof key.value !== 'undefined' ? key.value : obj[key];
         if (skipNulls && value === null) {
@@ -41152,7 +41509,7 @@ function inner_stringify(object, prefix, generateArrayPrefix, commaRoundTrip, al
         sideChannel.set(object, step);
         const valueSideChannel = new WeakMap();
         valueSideChannel.set(sentinel, sideChannel);
-        push_to_array(values, inner_stringify(value, key_prefix, generateArrayPrefix, commaRoundTrip, allowEmptyArrays, strictNullHandling, skipNulls, encodeDotInKeys,
+        push_to_array(values, inner_stringify(value, key_prefix, generateArrayPrefix, commaRoundTrip, allowEmptyArrays, strictNullHandling, skipNulls, encodeDotInKeys, 
         // @ts-ignore
         generateArrayPrefix === 'comma' && encodeValuesOnly && is_array(obj) ? null : encoder, filter, sort, allowDots, serializeDate, format, formatter, encodeValuesOnly, charset, valueSideChannel));
     }
@@ -41257,7 +41614,7 @@ function stringify(object, opts = {}) {
         if (options.skipNulls && obj[key] === null) {
             continue;
         }
-        push_to_array(keys, inner_stringify(obj[key], key,
+        push_to_array(keys, inner_stringify(obj[key], key, 
         // @ts-expect-error
         generateArrayPrefix, commaRoundTrip, options.allowEmptyArrays, options.strictNullHandling, options.skipNulls, options.encodeDotInKeys, options.encode ? options.encoder : null, options.filter, options.sort, options.allowDots, options.serializeDate, options.format, options.formatter, options.encodeValuesOnly, options.charset, sideChannel));
     }
@@ -48012,7 +48369,7 @@ module.exports = /*#__PURE__*/JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45
 /************************************************************************/
 /******/ 	// The module cache
 /******/ 	var __webpack_module_cache__ = {};
-/******/
+/******/ 	
 /******/ 	// The require function
 /******/ 	function __nccwpck_require__(moduleId) {
 /******/ 		// Check if module is in cache
@@ -48026,7 +48383,7 @@ module.exports = /*#__PURE__*/JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45
 /******/ 			// no module.loaded needed
 /******/ 			exports: {}
 /******/ 		};
-/******/
+/******/ 	
 /******/ 		// Execute the module function
 /******/ 		var threw = true;
 /******/ 		try {
@@ -48035,23 +48392,23 @@ module.exports = /*#__PURE__*/JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45
 /******/ 		} finally {
 /******/ 			if(threw) delete __webpack_module_cache__[moduleId];
 /******/ 		}
-/******/
+/******/ 	
 /******/ 		// Return the exports of the module
 /******/ 		return module.exports;
 /******/ 	}
-/******/
+/******/ 	
 /************************************************************************/
 /******/ 	/* webpack/runtime/compat */
-/******/
+/******/ 	
 /******/ 	if (typeof __nccwpck_require__ !== 'undefined') __nccwpck_require__.ab = __dirname + "/";
-/******/
+/******/ 	
 /************************************************************************/
-/******/
+/******/ 	
 /******/ 	// startup
 /******/ 	// Load entry module and return exports
 /******/ 	// This entry module is referenced by other modules so it can't be inlined
 /******/ 	var __webpack_exports__ = __nccwpck_require__(9407);
 /******/ 	module.exports = __webpack_exports__;
-/******/
+/******/ 	
 /******/ })()
 ;
